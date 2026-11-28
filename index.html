@@ -181,6 +181,11 @@ tr.editor td { background: var(--bg); padding: 12px; }
   .fab { display: block; position: fixed; z-index: 15; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 8px)); background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 999px; padding: 14px 20px; font-weight: 600; font-size: 1rem; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
   .tip { display: none !important; }
 }
+.cats summary { cursor: pointer; color: var(--muted); font-size: .9rem; padding: 4px 0; }
+.cats-body { display: grid; gap: 10px; padding-top: 8px; }
+.cats-body input { flex: 1 1 180px; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.cat-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-x { border: 0; background: transparent; color: var(--muted); padding: 0 0 0 2px; font-size: .8rem; min-height: 0 !important; }
 @media (prefers-reduced-motion: no-preference) { .bar-fill { transition: width .25s ease; } }
 </style>
 </head>
@@ -261,6 +266,17 @@ tr.editor td { background: var(--bg); padding: 12px; }
       <label class="check"><input type="checkbox" id="show-excluded"> Show payments, transfers and income</label>
       <label class="check"><input type="checkbox" id="apply-merchant" checked> Category changes apply to every charge from that merchant</label>
     </div>
+    <details class="cats" id="cat-manager">
+      <summary>Your categories</summary>
+      <div class="cats-body">
+        <div class="tools">
+          <input type="text" id="new-cat" maxlength="30" placeholder="New category, like Gifts" aria-label="New category name">
+          <button class="btn ghost" id="add-cat-btn" type="button">Add category</button>
+        </div>
+        <div class="cat-chips" id="cat-list"></div>
+        <span class="status" id="cat-status"></span>
+      </div>
+    </details>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Date</th><th>Description</th><th>Account</th><th>Category</th><th class="amt">Amount</th><th>Split</th></tr></thead>
@@ -316,7 +332,9 @@ const ACCOUNTS = [
   { id: "cash", label: "Cash / other", kind: "cash" },
 ];
 const ACCT = Object.fromEntries(ACCOUNTS.map(a => [a.id, a]));
-const CATS = ["Rent", "Groceries", "Dining", "Travel", "Transport", "Shopping", "Subscriptions", "Bills & Utilities", "Entertainment", "Health & Fitness", "Fees & Interest", "Cash & P2P", "Other", "Not spending"];
+const CATS = ["Rent", "Groceries", "Dining", "Travel", "Transport", "Shopping", "Subscriptions", "Bills & Utilities", "Entertainment", "Health & Fitness", "Alcohol", "Fees & Interest", "Cash & P2P", "Other", "Not spending"];
+/* Built-in categories plus any you create; "Other" and "Not spending" stay last. */
+function allCats() { const extra = (state.settings.customCats || []).filter(c => !CATS.includes(c)); const base = CATS.slice(0, -2); return base.concat(extra, ["Other", NOT]); }
 const NOT = "Not spending";
 const SERIES = ["--s1", "--s2", "--s3", "--s4", "--s5", "--s6", "--s7"];
 const PERIODS = [{ id: "1", label: "Latest month" }, { id: "3", label: "3 mo" }, { id: "6", label: "6 mo" }, { id: "12", label: "12 mo" }, { id: "all", label: "All" }];
@@ -332,7 +350,8 @@ const KEYWORDS = [
   ["Fees & Interest", /INTEREST CHARGE|LATE FEE|ANNUAL FEE|ANNUAL MEMBERSHIP|MEMBERSHIP FEE|FOREIGN TRANSACTION|OVERDRAFT|SERVICE CHARGE|\bFEE\b/],
   ["Travel", /AIRLINE|AIRWAYS|AIR LINES|DELTA AIR|UNITED AIR|UNITED \d|AMERICAN AIR|AA\.COM|SOUTHWEST|JETBLUE|ALASKA AIR|SPIRIT AIR|FRONTIER AIR|HOTEL|MARRIOTT|HILTON|HYATT|\bIHG\b|AIRBNB|VRBO|EXPEDIA|BOOKING\.COM|CAPITAL ONE TRAVEL|CAP ONE TRAVEL|HERTZ|AVIS|ENTERPRISE RENT|NATIONAL CAR|RENT-A-CAR|AMTRAK|\bTSA\b|CLEAR ?ME|PRIORITY PASS|LOUNGE|KAYAK|HOPPER/],
   ["Subscriptions", /NETFLIX|SPOTIFY|HULU|DISNEY ?PLUS|DISNEY\+|HBO|MAX\.COM|APPLE\.COM|ITUNES|YOUTUBE|AMAZON PRIME|PRIME VIDEO|AUDIBLE|PATREON|SUBSTACK|OPENAI|CHATGPT|ANTHROPIC|CLAUDE\.AI|ADOBE|MICROSOFT|DROPBOX|ICLOUD|PEACOCK|PARAMOUNT|NYTIMES|NY TIMES|\bWSJ\b|DUOLINGO|NOTION|GITHUB|SIRIUSXM|GOOGLE \*(STORAGE|ONE|YOUTUBE)/],
-  ["Dining", /DOORDASH|DD \*|UBER ?\*? ?EATS|GRUBHUB|SEAMLESS|POSTMATES|CAVIAR|STARBUCKS|DUNKIN|CHIPOTLE|SWEETGREEN|MCDONALD|CAFE|COFFEE|ESPRESSO|RESTAURANT|PIZZA|\bBAR\b|TAVERN|GRILL|KITCHEN|TST\*|TST \*|SQ \*|TACO|SUSHI|RAMEN|BURGER|BAKERY|DELI\b|BISTRO|\bCAVA\b|SHAKE SHACK|PANERA|CHICK-FIL|WINGSTOP|BREW|DINER|NOODLE|THAI|PHO\b|BBQ|EATERY/],
+  ["Alcohol", /LIQUOR|WINE|SPIRITS|\bBEER\b|BREWERY|BREWING|TAPROOM|BEER GARDEN|BOTTLE SHOP|TOTAL WINE|BEVMO|DRIZLY|SAUCEY|MINIBAR|\bBAR\b|\bPUB\b|TAVERN|SALOON|COCKTAIL|SPEAKEASY|DISTILL|CELLAR|BODEGA ?Y|ABC STORE|PACKAGE STORE|PARTY SOURCE|LIQUOR BARN/],
+  ["Dining", /DOORDASH|DD \*|UBER ?\*? ?EATS|GRUBHUB|SEAMLESS|POSTMATES|CAVIAR|STARBUCKS|DUNKIN|CHIPOTLE|SWEETGREEN|MCDONALD|CAFE|COFFEE|ESPRESSO|RESTAURANT|PIZZA|GRILL|KITCHEN|TST\*|TST \*|SQ \*|TACO|SUSHI|RAMEN|BURGER|BAKERY|DELI\b|BISTRO|\bCAVA\b|SHAKE SHACK|PANERA|CHICK-FIL|WINGSTOP|BREW|DINER|NOODLE|THAI|PHO\b|BBQ|EATERY/],
   ["Groceries", /WHOLE ?FOODS|WFM\b|TRADER JOE|SAFEWAY|KROGER|PUBLIX|\bALDI\b|WEGMANS|\bH-?E-?B\b|COSTCO|SPROUTS|INSTACART|GROCER|STOP & SHOP|FOOD LION|GIANT EAGLE|HARRIS TEETER|MEIJER|RALPHS|\bVONS\b|ALBERTSONS|99 RANCH|H MART|SHOPRITE|FRESH MARKET|AMAZON FRESH|MARKET BASKET|FOOD BAZAAR/],
   ["Transport", /\bUBER\b|\bLYFT\b|SHELL|CHEVRON|EXXON|\bMOBIL\b|\bBP\b|SUNOCO|CITGO|VALERO|WAWA|SPEEDWAY|\bGAS\b|FUEL|PARKING|PARKMOBILE|SPOTHERO|\bTOLL|E-?Z ?PASS|FASTRAK|\bMTA\b|\bBART\b|TRANSIT|CLIPPER|VENTRA|WMATA|SEPTA|CITI ?BIKE|\bLIME\b|REVEL|METROCARD|OMNY/],
   ["Bills & Utilities", /VERIZON|AT&T|\bATT\b|T-MOBILE|TMOBILE|COMCAST|XFINITY|SPECTRUM|CON ?ED|PG&E|ELECTRIC|ENERGY|\bPOWER\b|WATER|UTILIT|INSURANCE|GEICO|PROGRESSIVE|STATE FARM|LEMONADE|INTERNET|FIOS|MINT MOBILE|GOOGLE FI|NATIONAL GRID|DUKE ENERGY/],
@@ -500,11 +519,11 @@ const state = {
   mode: "sample",        // "sample" | "real"
   store: "pending",      // "pending" | "db" | "memory"
   imports: {},           // docId -> {importId, account, file, importedAt, part, txns:[]}
-  settings: { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [] },
+  settings: { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [] },
   period: "3", account: "all", cat: null, search: "", showExcluded: false, limit: 60,
   pending: [], confirmDelete: null, edit: null, showPaid: false,
 };
-const sample = { settings: { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [] }, txns: [] };
+const sample = { settings: { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [] }, txns: [] };
 
 function allTxns() {
   if (state.mode === "sample") return sample.txns;
@@ -634,6 +653,8 @@ function render() {
   renderLedger(v);
   renderOwes(v);
   renderImports();
+  renderCatManager();
+  fillCatOptions();
 }
 function renderControls() {
   const p = $("period"); p.replaceChildren(...PERIODS.map(x => h("button", { type: "button", "aria-pressed": String(state.period === x.id), onclick: () => { state.period = x.id; state.limit = 60; render(); }, text: x.label })));
@@ -767,7 +788,7 @@ function renderLedger(v) {
   $("ledger-count").textContent = rows.length + (rows.length === 1 ? " transaction" : " transactions") + " · " + money(sum, true) + " counted";
   const tb = $("tx-body");
   tb.replaceChildren(...rows.slice(0, state.limit).map(t => {
-    const sel = h("select", { "aria-label": "Category for " + t.desc, id: "cat-" + t.id, onchange: e => setCategory(t, e.target.value) }, ...CATS.map(c => h("option", { value: c, selected: c === t.cat, text: c })));
+    const sel = h("select", { "aria-label": "Category for " + t.desc, id: "cat-" + t.id, onchange: e => setCategory(t, e.target.value) }, ...allCats().concat(allCats().includes(t.cat) ? [] : [t.cat]).map(c => h("option", { value: c, selected: c === t.cat, text: c })));
     const tr = h("tr", { class: (counts(t) ? "" : "excluded ") + (t.out < 0 && counts(t) ? "refund" : "") },
       h("td", { class: "date", text: t.date.slice(5).replace("-", "/") }),
       h("td", { class: "desc", title: t.desc + (t.why ? " — " + t.why : t.dup ? " — counted once: same rent appears in another account" : ""), text: t.desc + (t.dup ? "  (duplicate rent, not counted)" : "") }),
@@ -791,8 +812,36 @@ function cleanManual(raw) {
 }
 function fillAddForm() {
   $("add-account").replaceChildren(...ACCOUNTS.map(a => h("option", { value: a.id, text: a.label })));
-  $("add-cat").replaceChildren(h("option", { value: "", text: "Pick for me" }), ...CATS.filter(c => c !== NOT).map(c => h("option", { value: c, text: c })));
+  fillCatOptions();
   resetAddForm();
+}
+function fillCatOptions() {
+  const sel = $("add-cat"), keep = sel.value;
+  sel.replaceChildren(h("option", { value: "", text: "Pick for me" }), ...allCats().filter(c => c !== NOT).map(c => h("option", { value: c, text: c })));
+  sel.value = allCats().includes(keep) ? keep : "";
+}
+function renderCatManager() {
+  const custom = state.settings.customCats || [];
+  const list = $("cat-list");
+  list.replaceChildren(...(custom.length ? custom.map(c => h("span", { class: "chip" }, c, h("button", { type: "button", class: "chip-x", "aria-label": "Remove category " + c, onclick: () => askRemoveCat(c), text: "✕" }))) : [h("span", { class: "status", text: "No categories of your own yet." })]));
+}
+function addCustomCat() {
+  const inp = $("new-cat"), name = inp.value.replace(/\s+/g, " ").trim().slice(0, 30), st = $("cat-status");
+  if (!name) { st.textContent = "Type a name first."; inp.focus(); return; }
+  if (allCats().some(c => c.toLowerCase() === name.toLowerCase())) { st.textContent = name + " already exists."; return; }
+  (state.settings.customCats || (state.settings.customCats = [])).push(name);
+  persist(); inp.value = ""; st.textContent = "Added " + name + ". Pick it from any transaction's category menu.";
+  render();
+}
+function askRemoveCat(c) {
+  const used = Object.values(state.settings.rules).concat(Object.values(state.settings.overrides)).filter(v => v === c).length;
+  $("cat-status").replaceChildren(h("span", { class: "confirm" }, "Remove " + c + "?" + (used ? " Its " + used + " assignment" + (used === 1 ? "" : "s") + " go back to automatic." : ""),
+    h("button", { type: "button", class: "mini", onclick: () => {
+      const s = state.settings; s.customCats = s.customCats.filter(x => x !== c);
+      for (const m of [s.rules, s.overrides]) for (const k of Object.keys(m)) if (m[k] === c) delete m[k];
+      persist(); $("cat-status").textContent = "Removed " + c + "."; render();
+    }, text: "Remove" }),
+    h("button", { type: "button", class: "mini", onclick: () => { $("cat-status").textContent = ""; }, text: "Keep" })));
 }
 function resetAddForm() {
   state.editManual = null;
@@ -1098,7 +1147,7 @@ function normalize(data) {
   const imports = {};
   for (const [k, d] of Object.entries(data.imports || {})) if (k.startsWith("imp_") && d && Array.isArray(d.txns) && ACCT[d.account]) imports[k] = d;
   const s = data.settings || {};
-  return { imports, settings: { cards: { ...(s.cards || {}) }, rules: { ...(s.rules || {}) }, overrides: { ...(s.overrides || {}) }, splits: cleanSplits(s.splits), manual: cleanManual(s.manual) } };
+  return { imports, settings: { cards: { ...(s.cards || {}) }, rules: { ...(s.rules || {}) }, overrides: { ...(s.overrides || {}) }, splits: cleanSplits(s.splits), manual: cleanManual(s.manual), customCats: (Array.isArray(s.customCats) ? s.customCats : []).filter(c => typeof c === "string" && c.trim()).map(c => c.trim().slice(0, 30)).filter((c, i, a) => a.indexOf(c) === i && !CATS.includes(c)) } };
 }
 function loadData(data) {
   const n = normalize(data);
@@ -1143,6 +1192,8 @@ function mergeData(data) {
   const map = id => idMap[id] || id;
   for (const [k, v] of Object.entries(inc.settings.cards)) if (!(k in cur.cards)) cur.cards[k] = v;
   for (const [k, v] of Object.entries(inc.settings.rules)) if (!(k in cur.rules)) cur.rules[k] = v;
+  cur.customCats = cur.customCats || [];
+  for (const c of inc.settings.customCats) if (!cur.customCats.some(x => x.toLowerCase() === c.toLowerCase())) cur.customCats.push(c);
   for (const [id, v] of Object.entries(inc.settings.overrides)) if (!(map(id) in cur.overrides)) cur.overrides[map(id)] = v;
   for (const [id, sp] of Object.entries(inc.settings.splits)) {
     const nid = map(id), fix = p => p.paid ? { ...p, paid: { on: p.paid.on, via: p.paid.via ? map(p.paid.via) : null } } : p;
@@ -1213,7 +1264,7 @@ function restoreBackup(file) {
 function askErase() {
   const w = $("erase-wrap");
   w.replaceChildren(h("span", { class: "confirm" }, "Erase every import and category change from this browser?",
-    h("button", { type: "button", class: "btn danger", onclick: () => { state.imports = {}; state.settings = { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [] }; state.mode = "sample"; try { localStorage.removeItem(KEY); } catch (e) {} resetErase(); render(); $("backup-status").textContent = "Erased."; }, text: "Erase" }),
+    h("button", { type: "button", class: "btn danger", onclick: () => { state.imports = {}; state.settings = { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [] }; state.mode = "sample"; try { localStorage.removeItem(KEY); } catch (e) {} resetErase(); render(); $("backup-status").textContent = "Erased."; }, text: "Erase" }),
     h("button", { type: "button", class: "btn ghost", onclick: resetErase, text: "Cancel" })));
 }
 function resetErase() { $("erase-wrap").replaceChildren(h("button", { class: "btn danger", id: "erase", type: "button", onclick: askErase, text: "Erase all data" })); }
@@ -1228,6 +1279,8 @@ $("more").addEventListener("click", () => { state.limit += 100; renderLedger(vie
 $("file").addEventListener("change", e => { readFiles(e.target.files); e.target.value = ""; });
 $("do-import").addEventListener("click", doImport);
 $("add-save").addEventListener("click", saveManual);
+$("add-cat-btn").addEventListener("click", addCustomCat);
+$("new-cat").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); addCustomCat(); } });
 $("add-form").addEventListener("submit", e => { e.preventDefault(); saveManual(); });
 $("add-form").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); saveManual(); } });
 $("add-cancel").addEventListener("click", () => { resetAddForm(); $("add-status").textContent = ""; });
