@@ -140,7 +140,7 @@ tr.editor td { background: var(--bg); padding: 12px; }
 .add-form label { display: grid; gap: 4px; font-size: .78rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; min-width: 0; }
 .add-form input, .add-form select { padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: .92rem; text-transform: none; letter-spacing: 0; color: var(--ink); min-width: 0; width: 100%; }
 .add-form .wide { grid-column: span 2; }
-@media (max-width: 520px) { .add-form .wide { grid-column: auto; } }
+
 .add-actions { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
 .tag { display: inline-block; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--accent); margin-left: 6px; }
 .fab { display: none; }
@@ -178,7 +178,11 @@ tr.editor td { background: var(--bg); padding: 12px; }
   .ed-row { grid-template-columns: 1fr 96px 40px; }
   .debt { grid-template-columns: 1fr auto; }
   .debt .what { grid-column: 1 / -1; white-space: normal; }
-  .fab { display: block; position: fixed; z-index: 15; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 8px)); background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 999px; padding: 14px 20px; font-weight: 600; font-size: 1rem; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  .add-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .add-form .wide { grid-column: 1 / -1; }
+  .add-form input[type="date"] { -webkit-appearance: none; appearance: none; display: block; min-height: 42px; text-align: left; }
+  .add-form input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+  .fab { display: block; position: fixed; z-index: 15; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, calc(env(safe-area-inset-bottom, 0px) + 8px)); background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 999px; width: 56px; height: 56px; padding: 0; font-weight: 500; font-size: 2rem; line-height: 1; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
   .tip { display: none !important; }
 }
 .cats summary { cursor: pointer; color: var(--muted); font-size: .9rem; padding: 4px 0; }
@@ -316,7 +320,7 @@ tr.editor td { background: var(--bg); padding: 12px; }
     </div>
   </section>
 </div>
-<button class="fab" id="fab" type="button" aria-label="Add expense">+ Add expense</button>
+<button class="fab" id="fab" type="button" aria-label="Add expense" title="Add expense">+</button>
 <div class="tip" id="tip" hidden></div>
 
 <script>
@@ -772,11 +776,11 @@ function renderAccounts(v) {
 }
 function renderMerchants(v) {
   const m = new Map();
-  for (const t of v.spend) { const e = m.get(t.mkey) || { amt: 0, n: 0, cat: t.cat }; e.amt += t.out; e.n++; m.set(t.mkey, e); }
-  const top = [...m].sort((a, b) => b[1].amt - a[1].amt).slice(0, 10);
+  for (const t of v.spend) { const e = m.get(t.mkey) || { amt: 0, full: 0, owed: 0, n: 0, cat: t.cat }; e.amt += t.out; e.full += t.full; e.owed += t.owed || 0; e.n++; m.set(t.mkey, e); }
+  const top = [...m].sort((a, b) => b[1].amt - a[1].amt || b[1].full - a[1].full).slice(0, 10);
   $("merchants").replaceChildren(...(top.length ? top.map(([k, e]) => h("li", null,
-    h("span", null, merchantName(k), h("br"), h("span", { class: "meta", text: e.cat + " · " + e.n + (e.n === 1 ? " charge" : " charges") })),
-    h("span", { class: "num", text: money(e.amt) }))) : [h("li", { class: "empty", text: "No merchants in this period." })]));
+    h("span", null, merchantName(k), h("br"), h("span", { class: "meta", text: e.cat + " · " + e.n + (e.n === 1 ? " charge" : " charges") + (e.owed > 0.004 ? " · split, " + money(e.full) + " total, " + money(e.owed) + " owed to you" : "") })),
+    h("span", { class: "num", style: "text-align:right" }, money(e.amt), e.owed > 0.004 ? h("span", { class: "share", text: "your share" }) : null))) : [h("li", { class: "empty", text: "No merchants in this period." })]));
 }
 function renderLedger(v) {
   const q = state.search.trim().toUpperCase();
