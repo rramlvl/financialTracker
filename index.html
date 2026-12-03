@@ -116,6 +116,7 @@ td select { border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px;
 .guess { display: inline-block; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; background: var(--warn-bg); color: var(--warn-ink); padding: 0 6px; border-radius: 4px; margin-left: 4px; }
 .empty { color: var(--muted); font-size: .9rem; padding: 8px 0; }
 .confirm { display: inline-flex; gap: 6px; align-items: center; font-size: .84rem; }
+.amt-btn { border: 0; background: transparent; padding: 2px 0; font: inherit; color: inherit; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; cursor: pointer; }
 .split-btn { border: 1px solid var(--line); background: transparent; border-radius: 6px; padding: 2px 8px; font-size: .8rem; color: var(--muted); white-space: nowrap; }
 .split-btn.on { background: var(--accent-soft); color: var(--ink); border-color: transparent; }
 .share { display: block; font-size: .76rem; color: var(--muted); }
@@ -523,14 +524,14 @@ const state = {
   mode: "sample",        // "sample" | "real"
   store: "pending",      // "pending" | "db" | "memory"
   imports: {},           // docId -> {importId, account, file, importedAt, part, txns:[]}
-  settings: { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [] },
+  settings: { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [], amounts: {} },
   period: "3", account: "all", cat: null, search: "", showExcluded: false, limit: 60,
-  pending: [], confirmDelete: null, edit: null, showPaid: false,
+  pending: [], confirmDelete: null, edit: null, amtEdit: null, showPaid: false,
 };
-const sample = { settings: { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [] }, txns: [] };
+const sample = { settings: { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [], amounts: {} }, txns: [] };
 
 function allTxns() {
-  if (state.mode === "sample") return sample.txns;
+  if (state.mode === "sample") return sample.txns.map(t => ({ ...t }));
   const list = [];
   for (const doc of Object.values(state.imports)) {
     (doc.txns || []).forEach((t, i) => list.push({ id: doc.importId + "_" + ((doc.part || 0) * 10000 + i), account: doc.account, importId: doc.importId, date: t.d, desc: t.s, out: t.a, issuerCat: t.c || "", cardNo: t.n || "" }));
@@ -547,6 +548,8 @@ function categorize(list) {
     t.cat = s.overrides[t.id] || s.rules[t.mkey] || auto.cat;
     t.why = t.cat === NOT ? (auto.why || "Marked as not spending") : null;
     t.dup = false;
+    t.orig = t.out; t.edited = false;
+    if (!t.manual && s.amounts && s.amounts[t.id] != null && isFinite(s.amounts[t.id])) { t.out = +s.amounts[t.id]; t.edited = Math.abs(t.out - t.orig) >= 0.005; }
     t.full = t.out; t.owed = 0;
     const sp = s.splits && s.splits[t.id];
     if (sp && t.out > 0) { t.owed = round2(sp.people.reduce((a, p) => a + (+p.amount || 0), 0)); t.out = round2(t.out - t.owed); }
@@ -798,8 +801,11 @@ function renderLedger(v) {
       h("td", { class: "desc", title: t.desc + (t.why ? " — " + t.why : t.dup ? " — counted once: same rent appears in another account" : ""), text: t.desc + (t.dup ? "  (duplicate rent, not counted)" : "") }),
       h("td", { class: "acctcell" }, h("span", { class: "acct", text: ACCT[t.account] ? ACCT[t.account].label : t.account }), t.manual ? h("button", { type: "button", class: "tag", style: "border:0;background:none;cursor:pointer;padding:0", title: "Added by hand. Click to edit or delete.", onclick: () => editManual(t.id), text: "by hand · edit" }) : null),
       h("td", { class: "catcell" }, sel),
-      h("td", { class: "amt" }, (t.full < 0 ? "−" : "") + money(Math.abs(t.full), true), t.owed > 0 ? h("span", { class: "share", text: "your share " + money(t.out, true) }) : null),
+      h("td", { class: "amt" }, h("button", { type: "button", class: "amt-btn", title: "Change the amount", "aria-label": "Change amount of " + t.desc, onclick: () => openAmount(t) }, (t.full < 0 ? "−" : "") + money(Math.abs(t.full), true)),
+        t.edited ? h("span", { class: "share", text: "was " + money(t.orig, true) }) : null,
+        t.owed > 0 ? h("span", { class: "share", text: "your share " + money(t.out, true) }) : null),
       h("td", { class: "splitcell" }, t.full > 0 ? h("button", { type: "button", class: "split-btn" + (t.owed > 0 ? " on" : ""), "aria-expanded": String(!!state.edit && state.edit.id === t.id), onclick: () => openSplit(t), text: t.owed > 0 ? "Split · " + (settings().splits[t.id].people.length) : "Split" }) : null));
+    if (state.amtEdit && state.amtEdit.id === t.id) return [tr, amountEditor(t)];
     return state.edit && state.edit.id === t.id ? [tr, splitEditor(t)] : tr;
   }).flat());
   const names = [...new Set(Object.values(settings().splits || {}).flatMap(sp => sp.people.map(p => p.name)))].sort();
@@ -933,7 +939,39 @@ function cleanSplits(raw) {
   return out;
 }
 function saveSettings() { if (state.mode === "real") persist(); }
+function openAmount(t) {
+  if (state.amtEdit && state.amtEdit.id === t.id) { state.amtEdit = null; render(); return; }
+  state.edit = null;
+  state.amtEdit = { id: t.id, value: t.full.toFixed(2), err: "" };
+  render();
+  setTimeout(() => { const el = $("amt-input"); if (el) { el.focus(); el.select(); } }, 0);
+}
+function amountEditor(t) {
+  const e = state.amtEdit;
+  const save = () => {
+    const v = round2(parseFloat(String(e.value).replace(/[^0-9.\-]/g, "")));
+    if (!isFinite(v)) { e.err = "Enter a number, like 42.50."; render(); return; }
+    const owed = t.owed || 0;
+    if (owed > 0 && v < owed - 0.004) { e.err = "Others owe " + money(owed, true) + " on this charge. Lower the split first, or enter at least that much."; render(); return; }
+    const s = settings();
+    if (t.manual) { const m = (s.manual || []).find(x => x.id === t.id); if (m) { if (!(v > 0)) { e.err = "An expense you added needs an amount above zero."; render(); return; } m.a = v; } }
+    else { s.amounts = s.amounts || {}; if (Math.abs(v - t.orig) < 0.005) delete s.amounts[t.id]; else s.amounts[t.id] = v; }
+    state.amtEdit = null; saveSettings(); render();
+  };
+  const reset = () => { const s = settings(); if (s.amounts) delete s.amounts[t.id]; state.amtEdit = null; saveSettings(); render(); };
+  return h("tr", { class: "editor" }, h("td", { colspan: "6" }, h("div", { class: "ed" },
+    h("strong", { text: "Change the amount of " + t.desc }),
+    h("div", { class: "ed-row", style: "grid-template-columns: minmax(0, 180px) auto" },
+      h("input", { type: "number", id: "amt-input", step: "0.01", inputmode: "decimal", value: e.value, "aria-label": "New amount", oninput: ev => { e.value = ev.target.value; }, onkeydown: ev => { if (ev.key === "Enter") { ev.preventDefault(); save(); } } }),
+      h("span", { class: "sum", text: t.manual ? "You added this by hand." : t.edited ? "Your export said " + money(t.orig, true) + "." : "Use a negative number for a refund." })),
+    e.err ? h("span", { class: "sum err", text: e.err }) : null,
+    h("div", { class: "tools" },
+      h("button", { type: "button", class: "btn", onclick: save, text: "Save amount" }),
+      t.edited ? h("button", { type: "button", class: "btn ghost", onclick: reset, text: "Back to " + money(t.orig, true) }) : null,
+      h("button", { type: "button", class: "btn ghost", onclick: () => { state.amtEdit = null; render(); }, text: "Cancel" })))));
+}
 function openSplit(t) {
+  state.amtEdit = null;
   if (state.edit && state.edit.id === t.id) { state.edit = null; render(); return; }
   const sp = settings().splits[t.id];
   state.edit = { id: t.id, people: sp ? sp.people.map(p => ({ ...p, amount: String(p.amount) })) : [{ name: "", amount: "" }], err: "" };
@@ -1151,7 +1189,7 @@ function normalize(data) {
   const imports = {};
   for (const [k, d] of Object.entries(data.imports || {})) if (k.startsWith("imp_") && d && Array.isArray(d.txns) && ACCT[d.account]) imports[k] = d;
   const s = data.settings || {};
-  return { imports, settings: { cards: { ...(s.cards || {}) }, rules: { ...(s.rules || {}) }, overrides: { ...(s.overrides || {}) }, splits: cleanSplits(s.splits), manual: cleanManual(s.manual), customCats: (Array.isArray(s.customCats) ? s.customCats : []).filter(c => typeof c === "string" && c.trim()).map(c => c.trim().slice(0, 30)).filter((c, i, a) => a.indexOf(c) === i && !CATS.includes(c)) } };
+  return { imports, settings: { cards: { ...(s.cards || {}) }, rules: { ...(s.rules || {}) }, overrides: { ...(s.overrides || {}) }, splits: cleanSplits(s.splits), manual: cleanManual(s.manual), amounts: Object.fromEntries(Object.entries(s.amounts || {}).filter(([k, v]) => typeof k === "string" && isFinite(+v) && v !== null && v !== "").map(([k, v]) => [k, round2(+v)])), customCats: (Array.isArray(s.customCats) ? s.customCats : []).filter(c => typeof c === "string" && c.trim()).map(c => c.trim().slice(0, 30)).filter((c, i, a) => a.indexOf(c) === i && !CATS.includes(c)) } };
 }
 function loadData(data) {
   const n = normalize(data);
@@ -1196,6 +1234,8 @@ function mergeData(data) {
   const map = id => idMap[id] || id;
   for (const [k, v] of Object.entries(inc.settings.cards)) if (!(k in cur.cards)) cur.cards[k] = v;
   for (const [k, v] of Object.entries(inc.settings.rules)) if (!(k in cur.rules)) cur.rules[k] = v;
+  cur.amounts = cur.amounts || {};
+  for (const [id, v] of Object.entries(inc.settings.amounts)) if (!(map(id) in cur.amounts)) cur.amounts[map(id)] = v;
   cur.customCats = cur.customCats || [];
   for (const c of inc.settings.customCats) if (!cur.customCats.some(x => x.toLowerCase() === c.toLowerCase())) cur.customCats.push(c);
   for (const [id, v] of Object.entries(inc.settings.overrides)) if (!(map(id) in cur.overrides)) cur.overrides[map(id)] = v;
@@ -1268,7 +1308,7 @@ function restoreBackup(file) {
 function askErase() {
   const w = $("erase-wrap");
   w.replaceChildren(h("span", { class: "confirm" }, "Erase every import and category change from this browser?",
-    h("button", { type: "button", class: "btn danger", onclick: () => { state.imports = {}; state.settings = { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [] }; state.mode = "sample"; try { localStorage.removeItem(KEY); } catch (e) {} resetErase(); render(); $("backup-status").textContent = "Erased."; }, text: "Erase" }),
+    h("button", { type: "button", class: "btn danger", onclick: () => { state.imports = {}; state.settings = { cards: {}, rules: {}, overrides: {}, splits: {}, manual: [], customCats: [], amounts: {} }; state.mode = "sample"; try { localStorage.removeItem(KEY); } catch (e) {} resetErase(); render(); $("backup-status").textContent = "Erased."; }, text: "Erase" }),
     h("button", { type: "button", class: "btn ghost", onclick: resetErase, text: "Cancel" })));
 }
 function resetErase() { $("erase-wrap").replaceChildren(h("button", { class: "btn danger", id: "erase", type: "button", onclick: askErase, text: "Erase all data" })); }
